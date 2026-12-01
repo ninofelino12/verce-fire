@@ -91,6 +91,7 @@ func (f *Firebase) Set(p string, v interface{}) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Client-Agent", "BizFlowApp")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -102,6 +103,30 @@ func (f *Firebase) Set(p string, v interface{}) error {
 		return fmt.Errorf("firebase returned %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// ---------------------------------------------------------------------------
+// CORS middleware: sets permissive CORS headers and handles OPTIONS preflight
+// for development so that other applications can call the API without CORS errors.
+// In production, narrow origins/methods/headers or gate this behind an env flag.
+// ---------------------------------------------------------------------------
+
+// WithCORS wraps an http.Handler and returns a handler that always sets CORS
+// headers on the response and short-circuits preflight OPTIONS requests.
+func WithCORS(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Max-Age", "86400")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		h.ServeHTTP(w, r)
+	})
 }
 
 func (f *Firebase) Push(p string, v interface{}) error {
@@ -223,6 +248,25 @@ func (l *PGLogger) Query(path string, limit int) ([]map[string]interface{}, erro
 		})
 	}
 	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// CORS
+// ---------------------------------------------------------------------------
+
+// corsHeaders sets permissive CORS headers for development use by other applications.
+// In production, narrow origins/methods/headers or gate this behind an env flag.
+func corsHeaders(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	w.Header().Set("Access-Control-Max-Age", "86400")
+}
+
+func writeJSON(w http.ResponseWriter, code int, v interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
 }
 
 // ---------------------------------------------------------------------------
@@ -378,7 +422,7 @@ func pathsHandler(fb *Firebase) http.HandlerFunc {
 		var obj map[string]interface{}
 		if err := json.Unmarshal(data, &obj); err != nil {
 			// If root is a scalar, return empty list
-			writeJSON(w, http.StatusOK, []string{})
+			writeJSON(w, http.StatusOK, []interface{}{})
 			return
 		}
 		paths := make([]string, 0, len(obj))
@@ -391,12 +435,6 @@ func pathsHandler(fb *Firebase) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, paths)
 	}
-}
-
-func writeJSON(w http.ResponseWriter, code int, v interface{}) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
 }
 
 // ---------------------------------------------------------------------------
@@ -412,11 +450,11 @@ func main() {
 		log.Fatalf("pg logger init: %v", err)
 	}
 
-	r.HandleFunc("/api/health", health).Methods("GET")
-	r.HandleFunc("/api/read/{path:.*}", readHandler(logger, fb)).Methods("GET")
-	r.HandleFunc("/api/write/{path:.*}", writeHandler(logger, fb)).Methods("POST")
-	r.HandleFunc("/api/query", queryHandler(logger, fb)).Methods("GET")
-	r.HandleFunc("/api/paths", pathsHandler(fb)).Methods("GET")
+	r.Handle("/api/health", WithCORS(http.HandlerFunc(health))).Methods("GET", "OPTIONS")
+	r.Handle("/api/read/{path:.*}", WithCORS(readHandler(logger, fb))).Methods("GET", "OPTIONS")
+	r.Handle("/api/write/{path:.*}", WithCORS(writeHandler(logger, fb))).Methods("POST", "OPTIONS")
+	r.Handle("/api/query", WithCORS(queryHandler(logger, fb))).Methods("GET", "OPTIONS")
+	r.Handle("/api/paths", WithCORS(pathsHandler(fb))).Methods("GET", "OPTIONS")
 
 	port := os.Getenv("PORT")
 	if port == "" {
