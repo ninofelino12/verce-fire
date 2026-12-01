@@ -269,7 +269,14 @@ func readHandler(l *PGLogger, f *Firebase) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 			return
 		}
-		writeJSON(w, http.StatusOK, data)
+		// Firebase may return a JSON object, array, or scalar; decode it for clean JSON output
+		var parsed interface{}
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			// fallback: return raw string
+			writeJSON(w, http.StatusOK, string(data))
+			return
+		}
+		writeJSON(w, http.StatusOK, parsed)
 	}
 }
 
