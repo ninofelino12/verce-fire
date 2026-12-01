@@ -45,6 +45,7 @@ func (f *Firebase) path(p string) string {
 }
 
 func (f *Firebase) Get(p string) ([]byte, error) {
+	p = strings.TrimSpace(p)
 	url := f.path(p)
 	if url == "" {
 		return nil, fmt.Errorf("firebase not configured")
@@ -365,6 +366,28 @@ func queryHandler(l *PGLogger, f *Firebase) http.HandlerFunc {
 	}
 }
 
+// pathsHandler returns a list of top-level paths available in RTDB root.
+func pathsHandler(fb *Firebase) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := fb.Get("")
+		if err != nil || data == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		}
+		var obj map[string]interface{}
+		if err := json.Unmarshal(data, &obj); err != nil {
+			// If root is a scalar, return empty list
+			writeJSON(w, http.StatusOK, []string{})
+			return
+		}
+		paths := make([]string, 0, len(obj))
+		for k := range obj {
+			paths = append(paths, k)
+		}
+		writeJSON(w, http.StatusOK, paths)
+	}
+}
+
 func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
@@ -388,6 +411,7 @@ func main() {
 	r.HandleFunc("/api/read/{path:.*}", readHandler(logger, fb)).Methods("GET")
 	r.HandleFunc("/api/write/{path:.*}", writeHandler(logger, fb)).Methods("POST")
 	r.HandleFunc("/api/query", queryHandler(logger, fb)).Methods("GET")
+	r.HandleFunc("/api/paths", pathsHandler(fb)).Methods("GET")
 
 	port := os.Getenv("PORT")
 	if port == "" {
