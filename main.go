@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -269,18 +270,20 @@ func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// promptHandler membaca isi prompt.md dan mengembalikannya sebagai plain text.
+//go:embed prompt.md
+var promptText string
+
+// promptHandler membaca isi prompt.md (di-embed) dan mengembalikannya sebagai plain text.
 // Berguna untuk developer yang ingin melihat ringkasan API via HTTP.
 func promptHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		data, err := os.ReadFile("prompt.md")
-		if err != nil {
+		if promptText == "" {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "prompt not found"})
 			return
 		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		w.Write(data)
+		w.Write([]byte(promptText))
 	}
 }
 
