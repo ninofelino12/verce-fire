@@ -338,7 +338,13 @@ func queryHandler(l *PGLogger, f *Firebase) http.HandlerFunc {
 		data, ferr := f.Get(path)
 		if ferr == nil && data != nil {
 			l.LogRead(path, data)
-			writeJSON(w, http.StatusOK, data)
+			// Parse Firebase response as JSON for clean output
+			var parsed interface{}
+			if err := json.Unmarshal(data, &parsed); err != nil {
+				writeJSON(w, http.StatusOK, string(data))
+				return
+			}
+			writeJSON(w, http.StatusOK, parsed)
 			return
 		}
 		if ferr != nil && f.ProjectID != "" {
