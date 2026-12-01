@@ -86,6 +86,7 @@ func (f *Firebase) Set(p string, v interface{}) error {
 	if err != nil {
 		return err
 	}
+	log.Printf("[Firebase] PUT %s body=%s", url, string(body))
 	req, err := http.NewRequest(http.MethodPut, url, bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -96,6 +97,8 @@ func (f *Firebase) Set(p string, v interface{}) error {
 		return err
 	}
 	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	log.Printf("[Firebase] PUT %s status=%d body=%s", url, resp.StatusCode, string(respBody))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("firebase returned %d", resp.StatusCode)
 	}
