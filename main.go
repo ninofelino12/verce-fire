@@ -367,6 +367,7 @@ func queryHandler(l *PGLogger, f *Firebase) http.HandlerFunc {
 }
 
 // pathsHandler returns a list of top-level paths available in RTDB root.
+// It filters out paths that contain unusual characters (e.g., HTML comments).
 func pathsHandler(fb *Firebase) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		data, err := fb.Get("")
@@ -382,6 +383,10 @@ func pathsHandler(fb *Firebase) http.HandlerFunc {
 		}
 		paths := make([]string, 0, len(obj))
 		for k := range obj {
+			// skip paths that look like HTML comments or contain suspicious chars
+			if strings.Contains(k, "<") || strings.Contains(k, ">") || strings.Contains(k, "!") {
+				continue
+			}
 			paths = append(paths, k)
 		}
 		writeJSON(w, http.StatusOK, paths)
