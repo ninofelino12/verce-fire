@@ -1,0 +1,5 @@
+rtdb.env
+.env
+.env.*
+.vercel
+.env*

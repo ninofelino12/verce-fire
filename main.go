@@ -1,0 +1,384 @@
+// Business Logic Layer
+package main
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gorilla/mux"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// ---------------------------------------------------------------------------
+// Firebase RTDB client
+// ---------------------------------------------------------------------------
+
+type Firebase struct {
+	ProjectID string
+	BaseURL   string
+}
+
+func NewFirebase() *Firebase {
+	return &Firebase{
+		ProjectID: os.Getenv("FIREBASE_PROJECT_ID"),
+		BaseURL:   os.Getenv("RTDB_URL"),
+	}
+}
+
+func (f *Firebase) path(p string) string {
+	p = strings.TrimPrefix(p, "/")
+	if f.BaseURL == "" || f.ProjectID == "" {
+		return ""
+	}
+	u := strings.TrimRight(f.BaseURL, "/")
+	return fmt.Sprintf("%s/<!-- if you cant parse this, you cant have it -->/%s.json", u, p)
+}
+
+func (f *Firebase) Get(p string) ([]byte, error) {
+	url := f.path(p)
+	if url == "" {
+		return nil, fmt.Errorf("firebase not configured")
+	}
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("firebase returned %d", resp.StatusCode)
+	}
+	var out []byte
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		// could be a scalar value like "3" or "true"; raw bytes from body
+		var raw []byte
+		if raw, err2 := io.ReadAll(resp.Body); err2 == nil {
+			return raw, nil
+		}
+		_ = raw
+		return nil, err
+	}
+	return out, nil
+}
+
+func (f *Firebase) Set(p string, v interface{}) error {
+	url := f.path(p)
+	if url == "" {
+		return fmt.Errorf("firebase not configured")
+	}
+	body, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPut, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("firebase returned %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (f *Firebase) Push(p string, v interface{}) error {
+	url := f.path(p)
+	if url == "" {
+		return fmt.Errorf("firebase not configured")
+	}
+	// use POST to append a new child with auto-generated key
+	body, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("firebase returned %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Postgres logger
+// ---------------------------------------------------------------------------
+
+type PGLogger struct {
+	db *sql.DB
+}
+
+func NewPGLogger() (*PGLogger, error) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		return nil, nil
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Ping(); err != nil {
+		return nil, err
+	}
+	l := &PGLogger{db: db}
+	if err := l.ensureTable(); err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *PGLogger) ensureTable() error {
+	_, err := l.db.Exec(`
+		CREATE TABLE IF NOT EXISTS log_entries (
+			id SERIAL PRIMARY KEY,
+			path TEXT NOT NULL,
+			payload JSONB,
+			created_at TIMESTAMPTZ DEFAULT NOW()
+		);
+	`)
+	return err
+}
+
+func (l *PGLogger) LogWrite(path string, payload interface{}, success bool) error {
+	if l.db == nil {
+		return nil
+	}
+	_, err := l.db.Exec(
+		`INSERT INTO log_entries (path, payload, created_at) VALUES ($1, $2, $3)`,
+		path, payload, time.Now().UTC(),
+	)
+	return err
+}
+
+func (l *PGLogger) LogRead(path string, payload interface{}) error {
+	if l.db == nil {
+		return nil
+	}
+	_, err := l.db.Exec(
+		`INSERT INTO log_entries (path, payload, created_at) VALUES ($1, $2, $3)`,
+		"reads:"+path, payload, time.Now().UTC(),
+	)
+	return err
+}
+
+func (l *PGLogger) Query(path string, limit int) ([]map[string]interface{}, error) {
+	if l.db == nil {
+		return nil, nil
+	}
+	rows, err := l.db.Query(
+		`SELECT path, payload, created_at FROM log_entries
+		 WHERE path = $1
+		 ORDER BY created_at DESC LIMIT $2`,
+		path,
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []map[string]interface{}
+	for rows.Next() {
+		var p string
+		var pay json.RawMessage
+		var c time.Time
+		if err := rows.Scan(&p, &pay, &c); err != nil {
+			return nil, err
+		}
+		var m map[string]interface{}
+		json.Unmarshal(pay, &m)
+		out = append(out, map[string]interface{}{
+			"path":       p,
+			"payload":    m,
+			"created_at": c.Format(time.RFC3339),
+		})
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+
+func health(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func readHandler(l *PGLogger, f *Firebase) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		path := vars["path"]
+		if path == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path required"})
+			return
+		}
+
+		data, ferr := f.Get(path)
+		if ferr != nil && f.ProjectID == "" {
+			// firebase not configured at all
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "firebase not configured"})
+			return
+		}
+		if ferr != nil {
+			log.Printf("firebase read failed for %s: %v", path, ferr)
+			// fallback to postgres
+			pg, err := l.Query(path, 50)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "read failed"})
+				return
+			}
+			if pg == nil {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+				return
+			}
+			l.LogRead(path, pg)
+			writeJSON(w, http.StatusOK, pg)
+			return
+		}
+
+		l.LogRead(path, data)
+		if data == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, data)
+	}
+}
+
+func writeHandler(l *PGLogger, f *Firebase) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		vars := mux.Vars(r)
+		path := vars["path"]
+		if path == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path required"})
+			return
+		}
+
+		var body map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+			return
+		}
+
+		method := r.URL.Query().Get("method")
+		if method == "POST" {
+			if err := f.Push(path, body); err != nil {
+				log.Printf("firebase push failed for %s: %v", path, err)
+				l.LogWrite(path, body, false)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write failed"})
+				return
+			}
+			l.LogWrite(path, body, true)
+			writeJSON(w, http.StatusCreated, map[string]string{"status": "pushed"})
+			return
+		}
+
+		// PUT semantics by default
+		if err := f.Set(path, body); err != nil {
+			log.Printf("firebase set failed for %s: %v", path, err)
+			l.LogWrite(path, body, false)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write failed"})
+			return
+		}
+		l.LogWrite(path, body, true)
+		writeJSON(w, http.StatusOK, map[string]string{"status": "written"})
+	}
+}
+
+func queryHandler(l *PGLogger, f *Firebase) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Query().Get("path")
+		if path == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path required"})
+			return
+		}
+		limit := 50
+		if s := r.URL.Query().Get("limit"); s != "" {
+			if v, err := strconv.Atoi(s); err == nil && v > 0 {
+				limit = v
+			}
+		}
+
+		// try RTDB first
+		data, ferr := f.Get(path)
+		if ferr == nil && data != nil {
+			l.LogRead(path, data)
+			writeJSON(w, http.StatusOK, data)
+			return
+		}
+		if ferr != nil && f.ProjectID != "" {
+			log.Printf("firebase query failed for %s: %v", path, ferr)
+		}
+
+		// fallback to postgres
+		pg, err := l.Query(path, limit)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+			return
+		}
+		if pg == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, pg)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+
+func main() {
+	r := mux.NewRouter()
+
+	fb := NewFirebase()
+	logger, err := NewPGLogger()
+	if err != nil {
+		log.Fatalf("pg logger init: %v", err)
+	}
+
+	r.HandleFunc("/api/health", health).Methods("GET")
+	r.HandleFunc("/api/read/{path:.*}", readHandler(logger, fb)).Methods("GET")
+	r.HandleFunc("/api/write/{path:.*}", writeHandler(logger, fb)).Methods("POST")
+	r.HandleFunc("/api/query", queryHandler(logger, fb)).Methods("GET")
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "3000"
+	}
+	log.Printf("listening on :%s", port)
+	log.Fatal(http.ListenAndServe(":"+port, r))
+}
