@@ -41,7 +41,7 @@ func (f *Firebase) path(p string) string {
 		return ""
 	}
 	u := strings.TrimRight(f.BaseURL, "/")
-	return fmt.Sprintf("%s/<!-- if you cant parse this, you cant have it -->/%s.json", u, p)
+	return fmt.Sprintf("%s/%s.json", u, p)
 }
 
 func (f *Firebase) Get(p string) ([]byte, error) {
