@@ -99,6 +99,18 @@
   .refresh { display: inline-flex; align-items: center; gap: 4px; }
   .refresh button { background: transparent; border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 4px; cursor: pointer; }
   .refresh button:hover { background: var(--bg); }
+  .sidebar { width: 220px; flex-shrink: 0; }
+  .sidebar .path-item {
+    padding: 8px 10px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .sidebar .path-item:hover { background: rgba(255,255,255,0.05); }
+  .sidebar .path-item.active { background: var(--accent); color: white; }
+  .sidebar .path-item .path-name { color: var(--text); font-size: 0.9rem; }
+  .sidebar .path-item .path-count { color: var(--muted); font-size: 0.75rem; margin-left: 6px; }
   .key { color: #93c5fd; }
   .val { color: #a7f3d0; font-family: ui-monospace, monospace; }
   footer { margin-top: 24px; color: var(--muted); font-size: 0.8rem; text-align: center; }
@@ -111,7 +123,18 @@
     <div class="subtitle">Membaca data logger dari backend (Go + Firebase RTDB) secara realtime</div>
   </header>
 
-  <div class="controls">
+  <div style="display:flex; gap:16px; flex-wrap:wrap;">
+    <div class="sidebar">
+      <div style="background:var(--card); border:1px solid var(--border); border-radius:8px; padding:16px;">
+        <h2 style="font-size:1rem; margin-bottom:12px; color:var(--muted); font-weight:500;">Daftar path</h2>
+        <div id="pathList" style="max-height:60vh; overflow-y:auto;">
+          <div class="empty" style="padding:20px 0;">Loading...</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="main-panel" style="flex:1; min-width:320px;">
+      <div class="controls">
     <div>
       <label for="path">Path data</label>
       <input type="text" id="path" placeholder="sensors/temperature" value="">
@@ -369,6 +392,42 @@ function stopLive() {
   document.getElementById("stopBtn").style.display = "none";
   meta.textContent = "";
 }
+
+let pathListCache = [];
+
+async function loadPathList() {
+  const el = document.getElementById("pathList");
+  el.innerHTML = "<div class='empty' style='padding:20px 0;'>Loading...</div>";
+  try {
+    const resp = await fetch("/api/paths");
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const paths = await resp.json();
+    pathListCache = paths;
+    if (!Array.isArray(paths) || paths.length === 0) {
+      el.innerHTML = "<div class='empty' style='padding:20px 0;'>Tidak ada path</div>";
+      return;
+    }
+    // Sort paths alphabetically
+    paths.sort();
+    el.innerHTML = "";
+    for (const p of paths) {
+      const div = document.createElement("div");
+      div.className = "path-item";
+      div.innerHTML = "<span class='path-name'>" + escapeHtml(p) + "</span>";
+      div.addEventListener("click", () => {
+        document.getElementById("path").value = p;
+        loadData();
+      });
+      el.appendChild(div);
+    }
+  } catch (e) {
+    el.innerHTML = "<div class='empty' style='padding:20px 0;'>Error: " + escapeHtml(e.message) + "</div>";
+    console.error(e);
+  }
+}
+
+// Load path list on page load
+window.addEventListener("DOMContentLoaded", loadPathList);
 </script>
 </body>
 </html>
