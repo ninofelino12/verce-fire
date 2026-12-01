@@ -49,6 +49,7 @@ func (f *Firebase) Get(p string) ([]byte, error) {
 	if url == "" {
 		return nil, fmt.Errorf("firebase not configured")
 	}
+	log.Printf("[Firebase] GET %s", url)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -58,6 +59,8 @@ func (f *Firebase) Get(p string) ([]byte, error) {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	log.Printf("[Firebase] GET %s status=%d body=%s", url, resp.StatusCode, string(body))
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil
 	}
@@ -65,14 +68,9 @@ func (f *Firebase) Get(p string) ([]byte, error) {
 		return nil, fmt.Errorf("firebase returned %d", resp.StatusCode)
 	}
 	var out []byte
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&out); err != nil {
 		// could be a scalar value like "3" or "true"; raw bytes from body
-		var raw []byte
-		if raw, err2 := io.ReadAll(resp.Body); err2 == nil {
-			return raw, nil
-		}
-		_ = raw
-		return nil, err
+		return body, nil
 	}
 	return out, nil
 }
