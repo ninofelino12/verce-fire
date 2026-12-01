@@ -84,6 +84,18 @@ curl https://firebase-five-mu.vercel.app/api/paths
 
 ---
 
+### Prompt developer
+
+`GET /api/prompt`
+
+Mengembalikan teks prompt developer (ringkasan API cepat). Cocok untuk developer yang ingin mengingat endpoint dan cara pakai cepat, atau mengakses dokumentasi dasar dari aplikasi lain.
+
+```bash
+curl https://firebase-five-mu.vercel.app/api/prompt
+```
+
+---
+
 ## Akses dari aplikasi lain (CORS)
 
 Servis ini mengizinkan akses cross-origin untuk pengembangan. Header CORS yang dikirim:

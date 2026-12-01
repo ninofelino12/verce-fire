@@ -21,7 +21,7 @@ URL produksi: `https://firebase-five-mu.vercel.app/`
 
 ## Ringkasan cepat
 
-- Endpoint utama: `/api/health`, `/api/read/<path>`, `/api/write/<path>`, `/api/query`, `/api/paths`.
+- Endpoint utama: `/api/health`, `/api/read/<path>`, `/api/write/<path>`, `/api/query`, `/api/paths`, `/api/prompt` (prompt developer).
 - CORS diizinkan untuk pengembangan; semua route `/api/*` membungkus `WithCORS`.
 - Wajib ada: `API_KEY`, `RTDB_URL`, `FIREBASE_PROJECT_ID`.
 - Opsional: `DATABASE_URL` untuk logging Postgres.

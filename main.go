@@ -269,6 +269,21 @@ func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// promptHandler membaca isi prompt.md dan mengembalikannya sebagai plain text.
+// Berguna untuk developer yang ingin melihat ringkasan API via HTTP.
+func promptHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		data, err := os.ReadFile("prompt.md")
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "prompt not found"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write(data)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -455,6 +470,7 @@ func main() {
 	r.Handle("/api/write/{path:.*}", WithCORS(writeHandler(logger, fb))).Methods("POST", "OPTIONS")
 	r.Handle("/api/query", WithCORS(queryHandler(logger, fb))).Methods("GET", "OPTIONS")
 	r.Handle("/api/paths", WithCORS(pathsHandler(fb))).Methods("GET", "OPTIONS")
+	r.Handle("/api/prompt", WithCORS(http.HandlerFunc(promptHandler()))).Methods("GET", "OPTIONS")
 
 	port := os.Getenv("PORT")
 	if port == "" {
